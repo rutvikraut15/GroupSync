@@ -1,0 +1,144 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  STUDENT
+  ADMIN
+}
+
+enum GroupRole {
+  LEADER
+  MEMBER
+}
+
+enum SubmissionStatus {
+  SUBMITTED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  studentId    String?  @unique
+  passwordHash String
+  role         Role     @default(STUDENT)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  createdGroups        Group[]       @relation("GroupCreator")
+  groupMembership      GroupMember?
+  createdAssignments   Assignment[]  @relation("AssignmentCreator")
+  confirmedSubmissions Submission[]  @relation("SubmissionConfirmer")
+  activityLogs         ActivityLog[]
+
+  @@index([role])
+  @@index([email])
+  @@map("users")
+}
+
+model Group {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  createdBy         User               @relation("GroupCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  members           GroupMember[]
+  assignmentTargets AssignmentTarget[]
+  submissions       Submission[]
+  activityLogs      ActivityLog[]
+
+  @@index([createdById])
+  @@map("groups")
+}
+
+model GroupMember {
+  id       String    @id @default(cuid())
+  groupId  String
+  userId   String    @unique
+  role     GroupRole @default(MEMBER)
+  joinedAt DateTime  @default(now())
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@index([groupId])
+  @@map("group_members")
+}
+
+model Assignment {
+  id           String   @id @default(cuid())
+  title        String
+  description  String
+  dueDate      DateTime
+  oneDriveLink String
+  createdById  String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  createdBy   User               @relation("AssignmentCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  targets     AssignmentTarget[]
+  submissions Submission[]
+
+  @@index([dueDate])
+  @@index([createdById])
+  @@map("assignments")
+}
+
+model AssignmentTarget {
+  id                String  @id @default(cuid())
+  assignmentId      String
+  groupId           String?
+  targetAllStudents Boolean @default(false)
+
+  assignment Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  group      Group?     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([assignmentId, groupId])
+  @@index([assignmentId])
+  @@index([groupId])
+  @@map("assignment_targets")
+}
+
+model Submission {
+  id            String           @id @default(cuid())
+  assignmentId  String
+  groupId       String
+  confirmedById String
+  confirmedAt   DateTime         @default(now())
+  status        SubmissionStatus @default(SUBMITTED)
+
+  assignment  Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  group       Group      @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  confirmedBy User       @relation("SubmissionConfirmer", fields: [confirmedById], references: [id], onDelete: Restrict)
+
+  @@unique([assignmentId, groupId])
+  @@index([groupId])
+  @@index([assignmentId])
+  @@map("submissions")
+}
+
+model ActivityLog {
+  id          String   @id @default(cuid())
+  userId      String
+  groupId     String?
+  action      String
+  description String
+  createdAt   DateTime @default(now())
+
+  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group Group? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+
+  @@index([groupId, createdAt])
+  @@index([userId, createdAt])
+  @@map("activity_logs")
+}
