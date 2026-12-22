@@ -24,11 +24,16 @@ const allowedOrigins = env.frontendUrl
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow server-to-server requests or tools without Origin header (like curl/health checks)
       if (!origin) return callback(null, true);
-      if (allowedOrigins.includes(origin) || env.nodeEnv === 'development') {
+    
+      const isAllowed =
+        allowedOrigins.includes(origin) ||
+        /^https:\/\/deploy-preview-\d+--groupsync-gqtq\.netlify\.app$/.test(origin);
+    
+      if (isAllowed || env.nodeEnv === 'development') {
         return callback(null, true);
       }
+    
       return callback(new Error(`Origin ${origin} is not allowed by CORS policy.`));
     },
     credentials: true,
