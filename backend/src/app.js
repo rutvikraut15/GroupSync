@@ -16,24 +16,42 @@ app.set('trust proxy', 1);
 app.use(helmet());
 
 // Configure CORS securely
+const normalizeOrigin = (value) => value.trim().replace(/\/+$/, '');
+
 const allowedOrigins = env.frontendUrl
   .split(',')
-  .map((origin) => origin.trim())
+  .map(normalizeOrigin)
   .filter(Boolean);
+
+const isAllowedOrigin = (origin) => {
+  const normalized = normalizeOrigin(origin);
+  if (allowedOrigins.includes(normalized)) return true;
+
+  // Always allow Netlify deploy previews for this site
+  if (/^https:\/\/deploy-preview-\d+--groupsync-gqtq\.netlify\.app$/i.test(normalized)) {
+    return true;
+  }
+
+  // Allow Netlify deploy previews for any configured *.netlify.app origin
+  for (const allowed of allowedOrigins) {
+    if (allowed.endsWith('.netlify.app')) {
+      const siteUrl = new URL(allowed);
+      const escapedHost = siteUrl.hostname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const previewRegex = new RegExp(`^https://[a-z0-9-]+--${escapedHost}$`, 'i');
+      if (previewRegex.test(normalized)) return true;
+    }
+  }
+
+  return false;
+};
 
 app.use(
   cors({
     origin: (origin, callback) => {
       if (!origin) return callback(null, true);
-    
-      const isAllowed =
-        allowedOrigins.includes(origin) ||
-        /^https:\/\/deploy-preview-\d+--groupsync-gqtq\.netlify\.app$/.test(origin);
-    
-      if (isAllowed || env.nodeEnv === 'development') {
+      if (isAllowedOrigin(origin) || env.nodeEnv === 'development') {
         return callback(null, true);
       }
-    
       return callback(new Error(`Origin ${origin} is not allowed by CORS policy.`));
     },
     credentials: true,
