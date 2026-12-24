@@ -10,6 +10,8 @@ import {
   Calendar,
   Activity,
   ExternalLink,
+  GraduationCap,
+  ShieldCheck,
 } from 'lucide-react';
 import { studentAPI } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
@@ -52,7 +54,7 @@ export default function StudentDashboard() {
   if (loading) return <DashboardSkeleton />;
   if (error) return <ErrorState message={error} onRetry={loadDashboard} />;
 
-  const { stats, currentGroup, upcomingDeadlines, recentActivities } = data;
+  const { stats, enrolledCourses = [], currentGroup, upcomingDeadlines, recentActivities } = data;
 
   return (
     <div className="space-y-6">
@@ -95,36 +97,80 @@ export default function StudentDashboard() {
       </div>
 
       {/* Summary Stat Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <StatCard
-          title="Total Assignments"
-          value={stats.totalAssignments}
-          subtitle="Assigned to your group"
-          icon={BookOpen}
+          title="Enrolled Courses"
+          value={stats.totalCourses ?? enrolledCourses.length}
+          subtitle="Active semester"
+          icon={GraduationCap}
           tone="navy"
         />
         <StatCard
-          title="Completed"
+          title="Total Assignments"
+          value={stats.totalAssignments}
+          subtitle="Individual & group"
+          icon={BookOpen}
+          tone="slate"
+        />
+        <StatCard
+          title="Submitted"
           value={stats.completedAssignments}
           subtitle={`${stats.progressPercentage}% overall progress`}
           icon={CheckCircle2}
           tone="emerald"
         />
         <StatCard
-          title="Pending"
-          value={stats.pendingAssignments}
-          subtitle="Awaiting submission"
-          icon={Clock}
+          title="Acknowledged"
+          value={stats.acknowledgedAssignments ?? 0}
+          subtitle="Verified complete"
+          icon={ShieldCheck}
           tone="brand"
         />
         <StatCard
-          title="Overdue"
-          value={stats.overdueAssignments}
-          subtitle="Past deadline"
-          icon={AlertTriangle}
+          title="Pending / Overdue"
+          value={stats.pendingAssignments + stats.overdueAssignments}
+          subtitle={`${stats.overdueAssignments} overdue`}
+          icon={stats.overdueAssignments > 0 ? AlertTriangle : Clock}
           tone={stats.overdueAssignments > 0 ? 'red' : 'slate'}
         />
       </div>
+
+      {/* Enrolled Courses Cards */}
+      {enrolledCourses.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-semibold text-slate-900">Enrolled Courses</h3>
+            <Link to="/student/courses" className="text-xs font-medium text-brand-600 hover:text-brand-700">
+              View all courses
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {enrolledCourses.slice(0, 6).map((course) => (
+              <Link
+                key={course.id}
+                to={`/student/courses/${course.id}`}
+                className="card group flex flex-col justify-between p-5 transition-all hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md"
+              >
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="rounded bg-navy-900 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-white">
+                      {course.code}
+                    </span>
+                    <ArrowRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-1 group-hover:text-brand-600" />
+                  </div>
+                  <h4 className="mt-3 text-sm font-semibold text-slate-900 group-hover:text-brand-700">
+                    {course.name}
+                  </h4>
+                  <p className="mt-1 text-xs text-slate-500">{course.professor?.name}</p>
+                </div>
+                <div className="mt-3 border-t border-slate-100 pt-2.5 text-xs text-slate-600">
+                  {course.assignmentCount} assignment{course.assignmentCount === 1 ? '' : 's'}
+                </div>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Progress & Current Group */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">

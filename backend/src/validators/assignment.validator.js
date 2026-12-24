@@ -29,6 +29,8 @@ const createAssignmentSchema = z
       .string({ required_error: 'Due date is required.' })
       .refine((val) => !Number.isNaN(Date.parse(val)), 'Please provide a valid due date.'),
     oneDriveLink: safeUrlSchema,
+    submissionType: z.enum(['GROUP', 'INDIVIDUAL']).optional().default('GROUP'),
+    courseId: z.string().trim().min(1).nullable().optional(),
     targetAllStudents: z.boolean().default(true),
     targetGroupIds: z.array(z.string().min(1)).optional().default([]),
   })
@@ -46,6 +48,8 @@ const updateAssignmentSchema = z
       .refine((val) => !Number.isNaN(Date.parse(val)), 'Please provide a valid due date.')
       .optional(),
     oneDriveLink: safeUrlSchema.optional(),
+    submissionType: z.enum(['GROUP', 'INDIVIDUAL']).optional(),
+    courseId: z.string().trim().min(1).nullable().optional(),
     targetAllStudents: z.boolean().optional(),
     targetGroupIds: z.array(z.string().min(1)).optional(),
   })

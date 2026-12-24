@@ -59,6 +59,14 @@ export const groupAPI = {
   removeMember: (groupId, userId) => api.delete(`/groups/${groupId}/members/${userId}`),
 };
 
+export const courseAPI = {
+  list: () => api.get('/courses'),
+  getById: (id) => api.get(`/courses/${id}`),
+  getAssignments: (id) => api.get(`/courses/${id}/assignments`),
+  create: (data) => api.post('/courses', data),
+  enroll: (id, data) => api.post(`/courses/${id}/enroll`, data),
+};
+
 export const assignmentAPI = {
   list: (params) => api.get('/assignments', { params }),
   getById: (id) => api.get(`/assignments/${id}`),
@@ -68,7 +76,12 @@ export const assignmentAPI = {
 };
 
 export const submissionAPI = {
-  confirm: (assignmentId) => api.post('/submissions/confirm', { assignmentId }),
+  submit: (assignmentId, submissionContent = '') =>
+    api.post('/submissions', { assignmentId, submissionContent }),
+  confirm: (assignmentId, submissionContent = '') =>
+    api.post('/submissions/confirm', { assignmentId, submissionContent }),
+  getById: (id) => api.get(`/submissions/${id}`),
+  acknowledge: (id) => api.put(`/submissions/${id}/acknowledge`),
   getMyGroup: () => api.get('/submissions/my-group'),
   listAll: (params) => api.get('/submissions', { params }),
   getByAssignment: (assignmentId) => api.get(`/submissions/assignment/${assignmentId}`),

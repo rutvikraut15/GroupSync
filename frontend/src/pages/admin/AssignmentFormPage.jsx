@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { ArrowLeft, Loader2, Save, Link as LinkIcon, Calendar } from 'lucide-react';
-import { assignmentAPI, groupAPI } from '../../services/api';
+import { assignmentAPI, courseAPI, groupAPI } from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 import FormInput from '../../components/common/FormInput';
 import { DashboardSkeleton } from '../../components/common/LoadingSkeleton';
@@ -24,11 +24,15 @@ const assignmentSchema = z.object({
 
 export default function AssignmentFormPage() {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
   const isEdit = Boolean(id);
   const navigate = useNavigate();
   const toast = useToast();
 
   const [groups, setGroups] = useState([]);
+  const [courses, setCourses] = useState([]);
+  const [courseId, setCourseId] = useState(searchParams.get('courseId') || '');
+  const [submissionType, setSubmissionType] = useState('GROUP');
   const [targetAllStudents, setTargetAllStudents] = useState(true);
   const [selectedGroupIds, setSelectedGroupIds] = useState([]);
   const [targetError, setTargetError] = useState('');
@@ -56,8 +60,12 @@ export default function AssignmentFormPage() {
       setLoading(true);
       setError(null);
       try {
-        const groupsRes = await groupAPI.list({ limit: 100 });
+        const [groupsRes, coursesRes] = await Promise.all([
+          groupAPI.list({ limit: 100 }),
+          courseAPI.list(),
+        ]);
         setGroups(groupsRes.data.data || []);
+        setCourses(coursesRes.data.data || []);
 
         if (isEdit) {
           const assignmentRes = await assignmentAPI.getById(id);
@@ -68,6 +76,8 @@ export default function AssignmentFormPage() {
             dueDate: toDateTimeLocalValue(a.dueDate),
             oneDriveLink: a.oneDriveLink,
           });
+          setCourseId(a.courseId || a.course?.id || '');
+          setSubmissionType(a.submissionType || 'GROUP');
           setTargetAllStudents(Boolean(a.targetAllStudents));
           setSelectedGroupIds((a.targets || []).filter((t) => t.groupId).map((t) => t.groupId));
         }
@@ -98,8 +108,10 @@ export default function AssignmentFormPage() {
       const payload = {
         ...values,
         dueDate: new Date(values.dueDate).toISOString(),
-        targetAllStudents,
-        targetGroupIds: targetAllStudents ? [] : selectedGroupIds,
+        submissionType,
+        courseId: courseId || null,
+        targetAllStudents: submissionType === 'INDIVIDUAL' ? true : targetAllStudents,
+        targetGroupIds: submissionType === 'INDIVIDUAL' || targetAllStudents ? [] : selectedGroupIds,
       };
 
       if (isEdit) {
@@ -158,6 +170,35 @@ export default function AssignmentFormPage() {
             required
             {...register('description')}
           />
+
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-slate-700">Course</label>
+              <select
+                value={courseId}
+                onChange={(e) => setCourseId(e.target.value)}
+                className="input-field"
+              >
+                <option value="">Unassigned / General</option>
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code} — {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-slate-700">Submission Type</label>
+              <select
+                value={submissionType}
+                onChange={(e) => setSubmissionType(e.target.value)}
+                className="input-field"
+              >
+                <option value="GROUP">Group Assignment (leader confirms & acknowledges)</option>
+                <option value="INDIVIDUAL">Individual Assignment (each student submits)</option>
+              </select>
+            </div>
+          </div>
 
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             <FormInput

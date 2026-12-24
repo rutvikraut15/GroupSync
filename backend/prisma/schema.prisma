@@ -17,8 +17,14 @@ enum GroupRole {
   MEMBER
 }
 
+enum SubmissionType {
+  GROUP
+  INDIVIDUAL
+}
+
 enum SubmissionStatus {
   SUBMITTED
+  ACKNOWLEDGED
 }
 
 model User {
@@ -31,15 +37,52 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  createdGroups        Group[]       @relation("GroupCreator")
-  groupMembership      GroupMember?
-  createdAssignments   Assignment[]  @relation("AssignmentCreator")
-  confirmedSubmissions Submission[]  @relation("SubmissionConfirmer")
-  activityLogs         ActivityLog[]
+  createdGroups           Group[]            @relation("GroupCreator")
+  groupMembership         GroupMember?
+  createdAssignments      Assignment[]       @relation("AssignmentCreator")
+  confirmedSubmissions    Submission[]       @relation("SubmissionConfirmer")
+  acknowledgedSubmissions Submission[]       @relation("SubmissionAcknowledger")
+  individualSubmissions   Submission[]       @relation("IndividualStudentSubmission")
+  taughtCourses           Course[]           @relation("CourseProfessor")
+  courseEnrollments       CourseEnrollment[]
+  activityLogs            ActivityLog[]
 
   @@index([role])
   @@index([email])
   @@map("users")
+}
+
+model Course {
+  id          String   @id @default(cuid())
+  name        String
+  code        String   @unique
+  description String?
+  professorId String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  professor   User               @relation("CourseProfessor", fields: [professorId], references: [id], onDelete: Restrict)
+  enrollments CourseEnrollment[]
+  assignments Assignment[]
+
+  @@index([professorId])
+  @@index([code])
+  @@map("courses")
+}
+
+model CourseEnrollment {
+  id         String   @id @default(cuid())
+  courseId   String
+  studentId  String
+  enrolledAt DateTime @default(now())
+
+  course  Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  student User   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, studentId])
+  @@index([courseId])
+  @@index([studentId])
+  @@map("course_students")
 }
 
 model Group {
@@ -76,21 +119,26 @@ model GroupMember {
 }
 
 model Assignment {
-  id           String   @id @default(cuid())
-  title        String
-  description  String
-  dueDate      DateTime
-  oneDriveLink String
-  createdById  String
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id             String         @id @default(cuid())
+  title          String
+  description    String
+  dueDate        DateTime
+  oneDriveLink   String
+  submissionType SubmissionType @default(GROUP)
+  courseId       String?
+  createdById    String
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
 
+  course      Course?            @relation(fields: [courseId], references: [id], onDelete: SetNull)
   createdBy   User               @relation("AssignmentCreator", fields: [createdById], references: [id], onDelete: Restrict)
   targets     AssignmentTarget[]
   submissions Submission[]
 
   @@index([dueDate])
   @@index([createdById])
+  @@index([courseId])
+  @@index([submissionType])
   @@map("assignments")
 }
 
@@ -110,20 +158,30 @@ model AssignmentTarget {
 }
 
 model Submission {
-  id            String           @id @default(cuid())
-  assignmentId  String
-  groupId       String
-  confirmedById String
-  confirmedAt   DateTime         @default(now())
-  status        SubmissionStatus @default(SUBMITTED)
+  id                String           @id @default(cuid())
+  assignmentId      String
+  groupId           String?
+  studentId         String?
+  submissionContent String?
+  confirmedById     String
+  confirmedAt       DateTime         @default(now())
+  acknowledgedById  String?
+  acknowledgedAt    DateTime?
+  status            SubmissionStatus @default(SUBMITTED)
+  updatedAt         DateTime         @default(now()) @updatedAt
 
-  assignment  Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
-  group       Group      @relation(fields: [groupId], references: [id], onDelete: Cascade)
-  confirmedBy User       @relation("SubmissionConfirmer", fields: [confirmedById], references: [id], onDelete: Restrict)
+  assignment     Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  group          Group?     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  student        User?      @relation("IndividualStudentSubmission", fields: [studentId], references: [id], onDelete: Cascade)
+  confirmedBy    User       @relation("SubmissionConfirmer", fields: [confirmedById], references: [id], onDelete: Restrict)
+  acknowledgedBy User?      @relation("SubmissionAcknowledger", fields: [acknowledgedById], references: [id], onDelete: Restrict)
 
   @@unique([assignmentId, groupId])
+  @@unique([assignmentId, studentId])
   @@index([groupId])
+  @@index([studentId])
   @@index([assignmentId])
+  @@index([status])
   @@map("submissions")
 }
 

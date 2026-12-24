@@ -10,6 +10,8 @@ import {
   Plus,
   Activity,
   ClipboardCheck,
+  BookOpen,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   BarChart,
@@ -60,7 +62,7 @@ export default function AdminDashboard() {
   if (loading) return <DashboardSkeleton />;
   if (error) return <ErrorState message={error} onRetry={loadData} />;
 
-  const { stats, recentActivities } = dashboard;
+  const { stats, courseAnalytics = [], recentActivities } = dashboard;
   const pieData = (analytics?.statusDistribution || []).filter((d) => d.value > 0);
 
   return (
@@ -85,26 +87,69 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      {/* 6 Summary Stat Cards */}
+      {/* Summary Stat Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        <StatCard title="Students" value={stats.totalStudents} icon={GraduationCap} tone="navy" />
-        <StatCard title="Groups" value={stats.totalGroups} icon={Users} tone="brand" />
-        <StatCard title="Assignments" value={stats.totalAssignments} icon={FileText} tone="slate" />
+        <StatCard title="Courses" value={stats.totalCourses ?? 0} icon={BookOpen} tone="navy" />
+        <StatCard title="Students" value={stats.totalStudents} icon={GraduationCap} tone="slate" />
+        <StatCard title="Assignments" value={stats.totalAssignments} icon={FileText} tone="brand" />
         <StatCard
-          title="Completed"
+          title="Submitted"
           value={stats.completedSubmissions}
           subtitle={`${stats.completionRate}% rate`}
           icon={CheckCircle2}
           tone="emerald"
         />
-        <StatCard title="Pending" value={stats.pendingSubmissions} icon={Clock} tone="brand" />
+        <StatCard
+          title="Acknowledged"
+          value={stats.acknowledgedSubmissions ?? 0}
+          subtitle={`${stats.acknowledgmentRate ?? 0}% of submitted`}
+          icon={ShieldCheck}
+          tone="brand"
+        />
         <StatCard
           title="Overdue"
           value={stats.overdueSubmissions}
+          subtitle={`${stats.pendingSubmissions} pending`}
           icon={AlertTriangle}
           tone={stats.overdueSubmissions > 0 ? 'red' : 'slate'}
         />
       </div>
+
+      {/* Course-wise Analytics */}
+      {courseAnalytics.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-semibold text-slate-900">Course-wise Analytics</h3>
+            <Link to="/admin/courses" className="text-xs font-medium text-brand-600 hover:text-brand-700">
+              Manage courses
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            {courseAnalytics.map((course) => (
+              <Link
+                key={course.id}
+                to={`/admin/courses/${course.id}`}
+                className="card p-5 transition-all hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="rounded bg-navy-900 px-2 py-0.5 text-[11px] font-semibold text-white">
+                    {course.code}
+                  </span>
+                  <span className="text-xs font-semibold text-emerald-700">{course.completionRate}%</span>
+                </div>
+                <h4 className="mt-2.5 text-sm font-semibold text-slate-900">{course.name}</h4>
+                <div className="mt-3 flex flex-wrap gap-3 text-xs text-slate-500">
+                  <span>{course.enrolledStudentsCount} students</span>
+                  <span>·</span>
+                  <span>{course.assignmentCount} assignments</span>
+                  <span>·</span>
+                  <span>{course.acknowledgedCount} ack.</span>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Charts */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">

@@ -24,9 +24,26 @@ const verifyGroupsExist = async (groupIds) => {
 };
 
 const createAssignment = async (payload, adminUser) => {
-  const { title, description, dueDate, oneDriveLink, targetAllStudents, targetGroupIds } = payload;
+  const {
+    title,
+    description,
+    dueDate,
+    oneDriveLink,
+    submissionType = 'GROUP',
+    courseId = null,
+    targetAllStudents,
+    targetGroupIds,
+  } = payload;
 
-  if (!targetAllStudents) {
+  if (courseId) {
+    const course = await prisma.course.findUnique({ where: { id: courseId } });
+    if (!course) throw new ApiError(404, 'Selected course does not exist.');
+    if (course.professorId !== adminUser.id) {
+      throw new ApiError(403, 'You can only create assignments for your own courses.');
+    }
+  }
+
+  if (submissionType === 'GROUP' && !targetAllStudents) {
     await verifyGroupsExist(targetGroupIds);
   }
 
@@ -37,12 +54,14 @@ const createAssignment = async (payload, adminUser) => {
         description,
         dueDate: new Date(dueDate),
         oneDriveLink,
+        submissionType,
+        courseId: courseId || null,
         createdById: adminUser.id,
       },
     });
 
     await tx.assignmentTarget.createMany({
-      data: buildTargetRows(created.id, targetAllStudents, targetGroupIds),
+      data: buildTargetRows(created.id, submissionType === 'INDIVIDUAL' ? true : targetAllStudents, targetGroupIds),
     });
 
     await tx.activityLog.create({
@@ -50,8 +69,10 @@ const createAssignment = async (payload, adminUser) => {
         userId: adminUser.id,
         groupId: null,
         action: 'ASSIGNMENT_CREATED',
-        description: `${adminUser.name} published "${title}" (${
-          targetAllStudents ? 'all groups' : `${new Set(targetGroupIds).size} selected group(s)`
+        description: `${adminUser.name} published ${submissionType.toLowerCase()} assignment "${title}" (${
+          submissionType === 'INDIVIDUAL' || targetAllStudents
+            ? 'all students'
+            : `${new Set(targetGroupIds).size} selected group(s)`
         }).`,
       },
     });
@@ -59,6 +80,7 @@ const createAssignment = async (payload, adminUser) => {
     return tx.assignment.findUnique({
       where: { id: created.id },
       include: {
+        course: { select: { id: true, name: true, code: true } },
         createdBy: { select: { id: true, name: true, email: true } },
         targets: {
           include: {
@@ -101,6 +123,7 @@ const listAssignments = async (query, user) => {
         take: limit,
         orderBy,
         include: {
+          course: { select: { id: true, name: true, code: true } },
           createdBy: { select: { id: true, name: true, email: true } },
           targets: {
             include: { group: { select: { id: true, name: true } } },
@@ -140,38 +163,54 @@ const listAssignments = async (query, user) => {
 
   const where = {
     ...searchWhere,
-    targets: {
-      some: groupId
-        ? {
-            OR: [{ targetAllStudents: true }, { groupId }],
-          }
-        : { targetAllStudents: true },
-    },
+    OR: [
+      { submissionType: 'INDIVIDUAL' },
+      {
+        targets: {
+          some: groupId
+            ? {
+                OR: [{ targetAllStudents: true }, { groupId }],
+              }
+            : { targetAllStudents: true },
+        },
+      },
+    ],
   };
 
   const assignments = await prisma.assignment.findMany({
     where,
     orderBy,
     include: {
+      course: { select: { id: true, name: true, code: true } },
       createdBy: { select: { id: true, name: true, email: true } },
       targets: {
         include: { group: { select: { id: true, name: true } } },
       },
-      submissions: groupId
-        ? {
-            where: { groupId },
-            include: {
-              confirmedBy: { select: { id: true, name: true, studentId: true } },
-            },
-          }
-        : false,
+      submissions: {
+        where: {
+          OR: [
+            { studentId: user.id },
+            ...(groupId ? [{ groupId }] : []),
+          ],
+        },
+        include: {
+          confirmedBy: { select: { id: true, name: true, studentId: true } },
+          acknowledgedBy: { select: { id: true, name: true, studentId: true } },
+        },
+      },
     },
   });
 
   const formatted = assignments.map((assignment) => {
-    const submission = groupId && Array.isArray(assignment.submissions) ? assignment.submissions[0] || null : null;
+    const isIndividual = assignment.submissionType === 'INDIVIDUAL';
+    const submission = isIndividual
+      ? assignment.submissions.find((s) => s.studentId === user.id) || null
+      : groupId
+      ? assignment.submissions.find((s) => s.groupId === groupId) || null
+      : null;
     const status = getAssignmentStatusForGroup(assignment, submission);
     const targetAll = assignment.targets.some((t) => t.targetAllStudents);
+    const isLeader = user.groupMembership?.role === 'LEADER';
 
     return {
       id: assignment.id,
@@ -179,6 +218,8 @@ const listAssignments = async (query, user) => {
       description: assignment.description,
       dueDate: assignment.dueDate,
       oneDriveLink: assignment.oneDriveLink,
+      submissionType: assignment.submissionType,
+      course: assignment.course,
       createdAt: assignment.createdAt,
       updatedAt: assignment.updatedAt,
       createdBy: assignment.createdBy,
@@ -190,16 +231,25 @@ const listAssignments = async (query, user) => {
             confirmedAt: submission.confirmedAt,
             status: submission.status,
             confirmedBy: submission.confirmedBy,
+            acknowledgedAt: submission.acknowledgedAt,
+            acknowledgedBy: submission.acknowledgedBy,
+            submissionContent: submission.submissionContent,
           }
         : null,
       canConfirmSubmission: Boolean(
-        groupId && user.groupMembership?.role === 'LEADER' && !submission
+        !submission && (isIndividual || (groupId && isLeader))
+      ),
+      canAcknowledge: Boolean(
+        submission &&
+          submission.status !== 'ACKNOWLEDGED' &&
+          !submission.acknowledgedAt &&
+          (isIndividual || (groupId && isLeader))
       ),
     };
   });
 
   const filtered =
-    statusFilter && ['PENDING', 'SUBMITTED', 'OVERDUE'].includes(statusFilter)
+    statusFilter && ['PENDING', 'SUBMITTED', 'ACKNOWLEDGED', 'OVERDUE'].includes(statusFilter)
       ? formatted.filter((a) => a.status === statusFilter)
       : formatted;
 
@@ -215,6 +265,14 @@ const getAssignmentById = async (assignmentId, user) => {
   const assignment = await prisma.assignment.findUnique({
     where: { id: assignmentId },
     include: {
+      course: {
+        select: {
+          id: true,
+          name: true,
+          code: true,
+          professor: { select: { id: true, name: true, email: true } },
+        },
+      },
       createdBy: { select: { id: true, name: true, email: true } },
       targets: {
         include: { group: { select: { id: true, name: true } } },
@@ -222,7 +280,9 @@ const getAssignmentById = async (assignmentId, user) => {
       submissions: {
         include: {
           group: { select: { id: true, name: true } },
+          student: { select: { id: true, name: true, email: true, studentId: true } },
           confirmedBy: { select: { id: true, name: true, studentId: true } },
+          acknowledgedBy: { select: { id: true, name: true, studentId: true } },
         },
       },
     },
@@ -233,30 +293,75 @@ const getAssignmentById = async (assignmentId, user) => {
   }
 
   const targetAll = assignment.targets.some((t) => t.targetAllStudents);
+  const isIndividual = assignment.submissionType === 'INDIVIDUAL';
 
   if (user.role === 'ADMIN') {
-    const allGroupsCount = await prisma.group.count();
-    const targetedGroupCount = targetAll ? allGroupsCount : assignment.targets.filter((t) => t.groupId).length;
+    const [allGroupsCount, enrolledCount] = await Promise.all([
+      prisma.group.count(),
+      assignment.courseId
+        ? prisma.courseEnrollment.count({ where: { courseId: assignment.courseId } })
+        : prisma.user.count({ where: { role: 'STUDENT' } }),
+    ]);
+    const targetedGroupCount = isIndividual
+      ? enrolledCount
+      : targetAll
+      ? allGroupsCount
+      : assignment.targets.filter((t) => t.groupId).length;
+    const acknowledgedCount = assignment.submissions.filter(
+      (s) => s.status === 'ACKNOWLEDGED' || Boolean(s.acknowledgedAt)
+    ).length;
+
     return {
       ...assignment,
       targetAllStudents: targetAll,
       targetedGroupCount,
       submittedCount: assignment.submissions.length,
+      acknowledgedCount,
       completionRate: targetedGroupCount > 0 ? Math.round((assignment.submissions.length / targetedGroupCount) * 100) : 0,
+      acknowledgmentRate:
+        assignment.submissions.length > 0
+          ? Math.round((acknowledgedCount / assignment.submissions.length) * 100)
+          : 0,
     };
   }
 
-  // Student access verification: assignment must target all students or the student's group
+  // Student access verification
   const groupId = user.groupMembership?.groupId || null;
   const isTargetedToStudent =
-    targetAll || (groupId && assignment.targets.some((t) => t.groupId === groupId));
+    isIndividual || targetAll || (groupId && assignment.targets.some((t) => t.groupId === groupId));
 
   if (!isTargetedToStudent) {
     throw new ApiError(403, 'This assignment is not assigned to your group.');
   }
 
-  const groupSubmission = groupId ? assignment.submissions.find((s) => s.groupId === groupId) || null : null;
-  const status = getAssignmentStatusForGroup(assignment, groupSubmission);
+  const relevantSubmission = isIndividual
+    ? assignment.submissions.find((s) => s.studentId === user.id) || null
+    : groupId
+    ? assignment.submissions.find((s) => s.groupId === groupId) || null
+    : null;
+
+  const status = getAssignmentStatusForGroup(assignment, relevantSubmission);
+  const isLeader = user.groupMembership?.role === 'LEADER';
+
+  let groupDetails = null;
+  if (!isIndividual && groupId) {
+    groupDetails = await prisma.group.findUnique({
+      where: { id: groupId },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        members: {
+          orderBy: [{ role: 'asc' }, { joinedAt: 'asc' }],
+          select: {
+            id: true,
+            role: true,
+            user: { select: { id: true, name: true, email: true, studentId: true } },
+          },
+        },
+      },
+    });
+  }
 
   return {
     id: assignment.id,
@@ -264,23 +369,35 @@ const getAssignmentById = async (assignmentId, user) => {
     description: assignment.description,
     dueDate: assignment.dueDate,
     oneDriveLink: assignment.oneDriveLink,
+    submissionType: assignment.submissionType,
+    course: assignment.course,
     createdAt: assignment.createdAt,
     updatedAt: assignment.updatedAt,
     createdBy: assignment.createdBy,
     targetAllStudents: targetAll,
     status,
-    submission: groupSubmission
+    submission: relevantSubmission
       ? {
-          id: groupSubmission.id,
-          confirmedAt: groupSubmission.confirmedAt,
-          status: groupSubmission.status,
-          confirmedBy: groupSubmission.confirmedBy,
+          id: relevantSubmission.id,
+          confirmedAt: relevantSubmission.confirmedAt,
+          status: relevantSubmission.status,
+          submissionContent: relevantSubmission.submissionContent,
+          confirmedBy: relevantSubmission.confirmedBy,
+          acknowledgedAt: relevantSubmission.acknowledgedAt,
+          acknowledgedBy: relevantSubmission.acknowledgedBy,
         }
       : null,
+    group: groupDetails,
     myGroupRole: user.groupMembership?.role || null,
     hasGroup: Boolean(groupId),
     canConfirmSubmission: Boolean(
-      groupId && user.groupMembership?.role === 'LEADER' && !groupSubmission
+      !relevantSubmission && (isIndividual || (groupId && isLeader))
+    ),
+    canAcknowledge: Boolean(
+      relevantSubmission &&
+        relevantSubmission.status !== 'ACKNOWLEDGED' &&
+        !relevantSubmission.acknowledgedAt &&
+        (isIndividual || (groupId && isLeader))
     ),
   };
 };
@@ -311,6 +428,8 @@ const updateAssignment = async (assignmentId, payload, adminUser) => {
         ...(payload.description !== undefined ? { description: payload.description } : {}),
         ...(payload.dueDate !== undefined ? { dueDate: new Date(payload.dueDate) } : {}),
         ...(payload.oneDriveLink !== undefined ? { oneDriveLink: payload.oneDriveLink } : {}),
+        ...(payload.submissionType !== undefined ? { submissionType: payload.submissionType } : {}),
+        ...(payload.courseId !== undefined ? { courseId: payload.courseId || null } : {}),
       },
     });
 
@@ -342,6 +461,7 @@ const updateAssignment = async (assignmentId, payload, adminUser) => {
     return tx.assignment.findUnique({
       where: { id: assignmentId },
       include: {
+        course: { select: { id: true, name: true, code: true } },
         createdBy: { select: { id: true, name: true, email: true } },
         targets: {
           include: { group: { select: { id: true, name: true } } },

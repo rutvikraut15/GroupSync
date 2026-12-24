@@ -215,54 +215,96 @@ const getStudentDashboard = async (userId) => {
 
   const groupId = membership?.groupId || null;
 
-  // Assignments eligible for this student (all-students targets, plus group targets if in a group)
-  const assignments = await prisma.assignment.findMany({
-    where: {
-      targets: {
-        some: groupId
-          ? {
-              OR: [{ targetAllStudents: true }, { groupId }],
-            }
-          : { targetAllStudents: true },
-      },
-    },
-    orderBy: { dueDate: 'asc' },
-    include: {
-      createdBy: { select: { id: true, name: true, email: true } },
-      targets: { select: { targetAllStudents: true, groupId: true } },
-      submissions: groupId
-        ? {
-            where: { groupId },
-            include: {
-              confirmedBy: { select: { id: true, name: true, studentId: true } },
+  const [assignments, enrollments] = await Promise.all([
+    prisma.assignment.findMany({
+      where: {
+        OR: [
+          { submissionType: 'INDIVIDUAL' },
+          {
+            targets: {
+              some: groupId
+                ? {
+                    OR: [{ targetAllStudents: true }, { groupId }],
+                  }
+                : { targetAllStudents: true },
             },
-          }
-        : false,
-    },
-  });
+          },
+        ],
+      },
+      orderBy: { dueDate: 'asc' },
+      include: {
+        course: { select: { id: true, name: true, code: true } },
+        createdBy: { select: { id: true, name: true, email: true } },
+        targets: { select: { targetAllStudents: true, groupId: true } },
+        submissions: {
+          where: {
+            OR: [
+              { studentId: userId },
+              ...(groupId ? [{ groupId }] : []),
+            ],
+          },
+          include: {
+            confirmedBy: { select: { id: true, name: true, studentId: true } },
+            acknowledgedBy: { select: { id: true, name: true, studentId: true } },
+          },
+        },
+      },
+    }),
+    prisma.courseEnrollment.findMany({
+      where: { studentId: userId },
+      orderBy: { course: { code: 'asc' } },
+      include: {
+        course: {
+          include: {
+            professor: { select: { id: true, name: true, email: true } },
+            _count: { select: { assignments: true, enrollments: true } },
+          },
+        },
+      },
+    }),
+  ]);
 
   let completed = 0;
+  let acknowledged = 0;
   let pending = 0;
   let overdue = 0;
 
   const formattedAssignments = assignments.map((a) => {
-    const submission = groupId && Array.isArray(a.submissions) ? a.submissions[0] || null : null;
+    const isIndividual = a.submissionType === 'INDIVIDUAL';
+    const submission = isIndividual
+      ? a.submissions.find((s) => s.studentId === userId) || null
+      : groupId
+      ? a.submissions.find((s) => s.groupId === groupId) || null
+      : null;
     const status = getAssignmentStatusForGroup(a, submission);
-    if (status === 'SUBMITTED') completed += 1;
-    else if (status === 'OVERDUE') overdue += 1;
-    else pending += 1;
+    if (status === 'ACKNOWLEDGED') {
+      completed += 1;
+      acknowledged += 1;
+    } else if (status === 'SUBMITTED') {
+      completed += 1;
+    } else if (status === 'OVERDUE') {
+      overdue += 1;
+    } else {
+      pending += 1;
+    }
 
     return {
       id: a.id,
       title: a.title,
       dueDate: a.dueDate,
       oneDriveLink: a.oneDriveLink,
+      submissionType: a.submissionType,
+      course: a.course,
       professorName: a.createdBy.name,
       status,
       submission: submission
         ? {
+            id: submission.id,
+            status: submission.status,
             confirmedAt: submission.confirmedAt,
             confirmedBy: submission.confirmedBy,
+            acknowledgedAt: submission.acknowledgedAt,
+            acknowledgedBy: submission.acknowledgedBy,
           }
         : null,
     };
@@ -272,9 +314,23 @@ const getStudentDashboard = async (userId) => {
   const progressPercentage = total > 0 ? Math.round((completed / total) * 100) : 0;
 
   const upcomingDeadlines = formattedAssignments
-    .filter((a) => a.status !== 'SUBMITTED')
+    .filter((a) => a.status !== 'SUBMITTED' && a.status !== 'ACKNOWLEDGED')
     .sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate))
     .slice(0, 5);
+
+  const recentAssignments = [...formattedAssignments]
+    .sort((a, b) => new Date(b.dueDate) - new Date(a.dueDate))
+    .slice(0, 5);
+
+  const enrolledCourses = enrollments.map((e) => ({
+    id: e.course.id,
+    name: e.course.name,
+    code: e.course.code,
+    description: e.course.description,
+    professor: e.course.professor,
+    assignmentCount: e.course._count.assignments,
+    enrolledStudentsCount: e.course._count.enrollments,
+  }));
 
   const recentActivities = await prisma.activityLog.findMany({
     where: groupId
@@ -291,12 +347,15 @@ const getStudentDashboard = async (userId) => {
 
   return {
     stats: {
+      totalCourses: enrolledCourses.length,
       totalAssignments: total,
       completedAssignments: completed,
+      acknowledgedAssignments: acknowledged,
       pendingAssignments: pending,
       overdueAssignments: overdue,
       progressPercentage,
     },
+    enrolledCourses,
     currentGroup: membership
       ? {
           id: membership.group.id,
@@ -308,6 +367,7 @@ const getStudentDashboard = async (userId) => {
         }
       : null,
     upcomingDeadlines,
+    recentAssignments,
     recentActivities,
   };
 };

@@ -1,7 +1,12 @@
 import React from 'react';
-import { CheckCircle2, Clock, AlertTriangle, Crown, User } from 'lucide-react';
+import { CheckCircle2, Clock, AlertTriangle, Crown, User, Users, ShieldCheck } from 'lucide-react';
 
 const STATUS_MAP = {
+  ACKNOWLEDGED: {
+    label: 'Acknowledged',
+    classes: 'bg-indigo-50 text-indigo-700 ring-indigo-600/20',
+    Icon: ShieldCheck,
+  },
   SUBMITTED: {
     label: 'Submitted',
     classes: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
@@ -16,6 +21,16 @@ const STATUS_MAP = {
     label: 'Overdue',
     classes: 'bg-red-50 text-red-700 ring-red-600/20',
     Icon: AlertTriangle,
+  },
+  GROUP: {
+    label: 'Group',
+    classes: 'bg-sky-50 text-sky-700 ring-sky-600/20',
+    Icon: Users,
+  },
+  INDIVIDUAL: {
+    label: 'Individual',
+    classes: 'bg-purple-50 text-purple-700 ring-purple-600/20',
+    Icon: User,
   },
   LEADER: {
     label: 'Leader',

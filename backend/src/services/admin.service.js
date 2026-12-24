@@ -10,7 +10,7 @@ const computeEligibleGroups = (assignment, allGroups) => {
 };
 
 const getAdminDashboard = async () => {
-  const [totalStudents, groups, assignments, submissions, recentActivities] = await Promise.all([
+  const [totalStudents, groups, courses, assignments, submissions, acknowledgedSubmissions, recentActivities] = await Promise.all([
     prisma.user.count({ where: { role: 'STUDENT' } }),
     prisma.group.findMany({
       include: {
@@ -19,14 +19,29 @@ const getAdminDashboard = async () => {
         },
       },
     }),
+    prisma.course.findMany({
+      orderBy: { code: 'asc' },
+      include: {
+        _count: { select: { enrollments: true, assignments: true } },
+        assignments: {
+          include: { targets: true, submissions: true },
+        },
+      },
+    }),
     prisma.assignment.findMany({
       include: {
+        course: { select: { id: true, name: true, code: true } },
         targets: true,
         submissions: true,
       },
       orderBy: { dueDate: 'asc' },
     }),
     prisma.submission.count(),
+    prisma.submission.count({
+      where: {
+        OR: [{ status: 'ACKNOWLEDGED' }, { acknowledgedAt: { not: null } }],
+      },
+    }),
     prisma.activityLog.findMany({
       orderBy: { createdAt: 'desc' },
       take: 10,
@@ -44,9 +59,23 @@ const getAdminDashboard = async () => {
 
   const now = Date.now();
   assignments.forEach((assignment) => {
-    const eligibleGroups = computeEligibleGroups(assignment, groups);
-    const submittedGroupIds = new Set(assignment.submissions.map((s) => s.groupId));
+    const isIndividual = assignment.submissionType === 'INDIVIDUAL';
     const isPastDue = new Date(assignment.dueDate).getTime() < now;
+
+    if (isIndividual) {
+      const course = courses.find((c) => c.id === assignment.courseId);
+      const expected = course ? course._count.enrollments : totalStudents;
+      const done = assignment.submissions.length;
+      const remaining = Math.max(0, expected - done);
+      totalExpectedSubmissions += expected;
+      completedSubmissions += done;
+      if (isPastDue) overdueSubmissions += remaining;
+      else pendingSubmissions += remaining;
+      return;
+    }
+
+    const eligibleGroups = computeEligibleGroups(assignment, groups);
+    const submittedGroupIds = new Set(assignment.submissions.map((s) => s.groupId).filter(Boolean));
 
     eligibleGroups.forEach((group) => {
       totalExpectedSubmissions += 1;
@@ -64,18 +93,66 @@ const getAdminDashboard = async () => {
     totalExpectedSubmissions > 0
       ? Math.round((completedSubmissions / totalExpectedSubmissions) * 100)
       : 0;
+  const acknowledgmentRate =
+    submissions > 0 ? Math.round((acknowledgedSubmissions / submissions) * 100) : 0;
+
+  const courseAnalytics = courses.map((course) => {
+    let expected = 0;
+    let submitted = 0;
+    let acknowledged = 0;
+    course.assignments.forEach((a) => {
+      if (a.submissionType === 'INDIVIDUAL') {
+        expected += course._count.enrollments;
+      } else {
+        expected += computeEligibleGroups(a, groups).length;
+      }
+      submitted += a.submissions.length;
+      acknowledged += a.submissions.filter(
+        (s) => s.status === 'ACKNOWLEDGED' || Boolean(s.acknowledgedAt)
+      ).length;
+    });
+    return {
+      id: course.id,
+      name: course.name,
+      code: course.code,
+      description: course.description,
+      enrolledStudentsCount: course._count.enrollments,
+      assignmentCount: course._count.assignments,
+      submittedCount: submitted,
+      acknowledgedCount: acknowledged,
+      completionRate: expected > 0 ? Math.round((submitted / expected) * 100) : 0,
+      acknowledgmentRate: submitted > 0 ? Math.round((acknowledged / submitted) * 100) : 0,
+    };
+  });
+
+  const upcomingDeadlines = assignments
+    .filter((a) => new Date(a.dueDate).getTime() >= now)
+    .slice(0, 5)
+    .map((a) => ({
+      id: a.id,
+      title: a.title,
+      dueDate: a.dueDate,
+      submissionType: a.submissionType,
+      course: a.course,
+      submittedCount: a.submissions.length,
+    }));
 
   return {
     stats: {
       totalStudents,
       totalGroups: groups.length,
+      totalCourses: courses.length,
       totalAssignments: assignments.length,
       completedSubmissions,
       pendingSubmissions,
       overdueSubmissions,
+      acknowledgedSubmissions,
       totalRecordedSubmissions: submissions,
       completionRate,
+      acknowledgmentRate,
     },
+    courseAnalytics,
+    upcomingDeadlines,
     recentActivities,
   };
 };
@@ -193,13 +270,16 @@ const getAssignmentProgress = async (assignmentId) => {
   const assignment = await prisma.assignment.findUnique({
     where: { id: assignmentId },
     include: {
+      course: { select: { id: true, name: true, code: true } },
       createdBy: { select: { id: true, name: true, email: true } },
       targets: {
         include: { group: { select: { id: true, name: true } } },
       },
       submissions: {
         include: {
+          student: { select: { id: true, name: true, email: true, studentId: true } },
           confirmedBy: { select: { id: true, name: true, email: true, studentId: true } },
+          acknowledgedBy: { select: { id: true, name: true, email: true, studentId: true } },
         },
       },
     },
@@ -207,6 +287,90 @@ const getAssignmentProgress = async (assignmentId) => {
 
   if (!assignment) {
     throw new ApiError(404, 'Assignment not found.');
+  }
+
+  const isIndividual = assignment.submissionType === 'INDIVIDUAL';
+
+  if (isIndividual) {
+    const enrolledStudents = assignment.courseId
+      ? (
+          await prisma.courseEnrollment.findMany({
+            where: { courseId: assignment.courseId },
+            include: { student: { select: { id: true, name: true, email: true, studentId: true } } },
+            orderBy: { student: { name: 'asc' } },
+          })
+        ).map((e) => e.student)
+      : await prisma.user.findMany({
+          where: { role: 'STUDENT' },
+          orderBy: { name: 'asc' },
+          select: { id: true, name: true, email: true, studentId: true },
+        });
+
+    const submissionMap = new Map(assignment.submissions.filter((s) => s.studentId).map((s) => [s.studentId, s]));
+    let submittedCount = 0;
+    let acknowledgedCount = 0;
+    let pendingCount = 0;
+    let overdueCount = 0;
+
+    const studentStatuses = enrolledStudents.map((student) => {
+      const submission = submissionMap.get(student.id) || null;
+      const status = getAssignmentStatusForGroup(assignment, submission);
+      if (status === 'ACKNOWLEDGED') {
+        submittedCount += 1;
+        acknowledgedCount += 1;
+      } else if (status === 'SUBMITTED') {
+        submittedCount += 1;
+      } else if (status === 'OVERDUE') {
+        overdueCount += 1;
+      } else {
+        pendingCount += 1;
+      }
+
+      return {
+        studentId: student.id,
+        studentName: student.name,
+        studentEmail: student.email,
+        studentCode: student.studentId,
+        status,
+        submission: submission
+          ? {
+              id: submission.id,
+              status: submission.status,
+              submissionContent: submission.submissionContent,
+              confirmedAt: submission.confirmedAt,
+              confirmedBy: submission.confirmedBy,
+              acknowledgedAt: submission.acknowledgedAt,
+              acknowledgedBy: submission.acknowledgedBy,
+            }
+          : null,
+      };
+    });
+
+    const totalEligible = enrolledStudents.length;
+    return {
+      assignment: {
+        id: assignment.id,
+        title: assignment.title,
+        description: assignment.description,
+        dueDate: assignment.dueDate,
+        oneDriveLink: assignment.oneDriveLink,
+        submissionType: assignment.submissionType,
+        course: assignment.course,
+        createdBy: assignment.createdBy,
+        targetAllStudents: true,
+      },
+      stats: {
+        totalEligibleGroups: totalEligible,
+        submittedCount,
+        acknowledgedCount,
+        pendingCount,
+        overdueCount,
+        completionRate: totalEligible > 0 ? Math.round((submittedCount / totalEligible) * 100) : 0,
+        acknowledgmentRate: submittedCount > 0 ? Math.round((acknowledgedCount / submittedCount) * 100) : 0,
+      },
+      groupStatuses: [],
+      studentStatuses,
+    };
   }
 
   const allGroups = await prisma.group.findMany({
@@ -222,18 +386,26 @@ const getAssignmentProgress = async (assignmentId) => {
   });
 
   const eligibleGroups = computeEligibleGroups(assignment, allGroups);
-  const submissionMap = new Map(assignment.submissions.map((s) => [s.groupId, s]));
+  const submissionMap = new Map(assignment.submissions.filter((s) => s.groupId).map((s) => [s.groupId, s]));
 
   let submittedCount = 0;
+  let acknowledgedCount = 0;
   let pendingCount = 0;
   let overdueCount = 0;
 
   const groupStatuses = eligibleGroups.map((group) => {
     const submission = submissionMap.get(group.id) || null;
     const status = getAssignmentStatusForGroup(assignment, submission);
-    if (status === 'SUBMITTED') submittedCount += 1;
-    else if (status === 'OVERDUE') overdueCount += 1;
-    else pendingCount += 1;
+    if (status === 'ACKNOWLEDGED') {
+      submittedCount += 1;
+      acknowledgedCount += 1;
+    } else if (status === 'SUBMITTED') {
+      submittedCount += 1;
+    } else if (status === 'OVERDUE') {
+      overdueCount += 1;
+    } else {
+      pendingCount += 1;
+    }
 
     const leader = group.members.find((m) => m.role === 'LEADER')?.user || null;
 
@@ -250,8 +422,12 @@ const getAssignmentProgress = async (assignmentId) => {
       submission: submission
         ? {
             id: submission.id,
+            status: submission.status,
+            submissionContent: submission.submissionContent,
             confirmedAt: submission.confirmedAt,
             confirmedBy: submission.confirmedBy,
+            acknowledgedAt: submission.acknowledgedAt,
+            acknowledgedBy: submission.acknowledgedBy,
           }
         : null,
     };
@@ -265,17 +441,22 @@ const getAssignmentProgress = async (assignmentId) => {
       description: assignment.description,
       dueDate: assignment.dueDate,
       oneDriveLink: assignment.oneDriveLink,
+      submissionType: assignment.submissionType,
+      course: assignment.course,
       createdBy: assignment.createdBy,
       targetAllStudents: assignment.targets.some((t) => t.targetAllStudents),
     },
     stats: {
       totalEligibleGroups: totalEligible,
       submittedCount,
+      acknowledgedCount,
       pendingCount,
       overdueCount,
       completionRate: totalEligible > 0 ? Math.round((submittedCount / totalEligible) * 100) : 0,
+      acknowledgmentRate: submittedCount > 0 ? Math.round((acknowledgedCount / submittedCount) * 100) : 0,
     },
     groupStatuses,
+    studentStatuses: [],
   };
 };
 

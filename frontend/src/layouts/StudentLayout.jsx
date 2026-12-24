@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Users, BookOpen, History, UserCircle } from 'lucide-react';
+import { LayoutDashboard, Users, BookOpen, History, UserCircle, GraduationCap } from 'lucide-react';
 import Sidebar from '../components/layout/Sidebar';
 import Navbar from '../components/layout/Navbar';
 
 const STUDENT_NAV_ITEMS = [
   { to: '/student', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/student/courses', label: 'Courses', icon: GraduationCap },
   { to: '/student/group', label: 'My Group', icon: Users },
   { to: '/student/assignments', label: 'Assignments', icon: BookOpen },
   { to: '/student/submissions', label: 'Submission History', icon: History },
@@ -14,6 +15,8 @@ const STUDENT_NAV_ITEMS = [
 
 const getPageTitle = (pathname) => {
   if (pathname === '/student') return 'Student Dashboard';
+  if (pathname.startsWith('/student/courses/')) return 'Course Details';
+  if (pathname.startsWith('/student/courses')) return 'Enrolled Courses';
   if (pathname.startsWith('/student/group')) return 'My Group';
   if (pathname.startsWith('/student/assignments/')) return 'Assignment Details';
   if (pathname.startsWith('/student/assignments')) return 'Browse Assignments';

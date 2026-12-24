@@ -37,10 +37,22 @@ jest.mock('../src/config/prisma', () => ({
     createMany: jest.fn(),
     deleteMany: jest.fn(),
   },
+  course: {
+    findUnique: jest.fn(),
+    findMany: jest.fn(),
+    create: jest.fn(),
+  },
+  courseEnrollment: {
+    findUnique: jest.fn(),
+    findMany: jest.fn(),
+    upsert: jest.fn(),
+    count: jest.fn(),
+  },
   submission: {
     findUnique: jest.fn(),
     findMany: jest.fn(),
     create: jest.fn(),
+    update: jest.fn(),
     count: jest.fn(),
   },
   activityLog: {
@@ -356,6 +368,12 @@ describe('GroupSync REST API — Core Security & Business Logic', () => {
   describe('Two-Step Submission Verification Business Rules', () => {
     it('blocks a non-leader group member from confirming submission (403)', async () => {
       prisma.user.findUnique.mockResolvedValue(mockMember);
+      prisma.assignment.findUnique.mockResolvedValue({
+        id: 'assign-1',
+        title: 'Architecture Report',
+        submissionType: 'GROUP',
+        targets: [{ targetAllStudents: true, groupId: null }],
+      });
       prisma.groupMember.findUnique.mockResolvedValue({
         userId: mockMember.id,
         groupId: 'group-1',
@@ -466,6 +484,12 @@ describe('GroupSync REST API — Core Security & Business Logic', () => {
 
     it('blocks ungrouped student from confirming submission (400)', async () => {
       prisma.user.findUnique.mockResolvedValue(mockUngrouped);
+      prisma.assignment.findUnique.mockResolvedValue({
+        id: 'assign-1',
+        title: 'Architecture Report',
+        submissionType: 'GROUP',
+        targets: [{ targetAllStudents: true, groupId: null }],
+      });
       prisma.groupMember.findUnique.mockResolvedValue(null);
 
       const token = signTestToken(mockUngrouped);
@@ -476,6 +500,144 @@ describe('GroupSync REST API — Core Security & Business Logic', () => {
 
       expect(res.status).toBe(400);
       expect(res.body.message).toMatch(/join a group/i);
+    });
+  });
+
+  describe('Task 2 — Courses, Individual Submissions & Group Acknowledgment', () => {
+    it('GET /api/courses returns enrolled courses for STUDENT', async () => {
+      prisma.user.findUnique.mockResolvedValue(mockLeader);
+      prisma.courseEnrollment.findMany.mockResolvedValue([
+        {
+          enrolledAt: new Date(),
+          course: {
+            id: 'course-1',
+            name: 'Distributed Systems',
+            code: 'CS401',
+            description: 'Core architecture course',
+            professor: { id: mockAdmin.id, name: mockAdmin.name, email: mockAdmin.email },
+            _count: { enrollments: 10, assignments: 2 },
+          },
+        },
+      ]);
+
+      const token = signTestToken(mockLeader);
+      const res = await request(app)
+        .get('/api/courses')
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toHaveLength(1);
+      expect(res.body.data[0].code).toBe('CS401');
+    });
+
+    it('allows student to submit an INDIVIDUAL assignment without a group (201)', async () => {
+      prisma.user.findUnique.mockResolvedValue(mockUngrouped);
+      prisma.assignment.findUnique.mockResolvedValue({
+        id: 'assign-ind',
+        title: 'Individual SQL Lab',
+        submissionType: 'INDIVIDUAL',
+        courseId: null,
+        targets: [{ targetAllStudents: true, groupId: null }],
+      });
+      prisma.submission.findUnique.mockResolvedValue(null);
+      prisma.submission.create.mockResolvedValue({
+        id: 'sub-ind-1',
+        assignmentId: 'assign-ind',
+        studentId: mockUngrouped.id,
+        groupId: null,
+        status: 'SUBMITTED',
+        submissionContent: 'Completed lab notes',
+      });
+      prisma.activityLog.create.mockResolvedValue({ id: 'log-ind' });
+
+      const token = signTestToken(mockUngrouped);
+      const res = await request(app)
+        .post('/api/submissions')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ assignmentId: 'assign-ind', submissionContent: 'Completed lab notes' });
+
+      expect(res.status).toBe(201);
+      expect(res.body.data.status).toBe('SUBMITTED');
+    });
+
+    it('blocks non-leader member from acknowledging a GROUP submission (403)', async () => {
+      prisma.user.findUnique.mockResolvedValue(mockMember);
+      prisma.submission.findUnique.mockResolvedValue({
+        id: 'sub-grp-1',
+        assignmentId: 'assign-1',
+        groupId: 'group-1',
+        status: 'SUBMITTED',
+        acknowledgedAt: null,
+        assignment: { id: 'assign-1', title: 'Architecture Report', submissionType: 'GROUP' },
+        group: { id: 'group-1', name: 'Alpha Innovators' },
+      });
+      prisma.groupMember.findUnique.mockResolvedValue({
+        groupId: 'group-1',
+        role: 'MEMBER',
+      });
+
+      const token = signTestToken(mockMember);
+      const res = await request(app)
+        .put('/api/submissions/sub-grp-1/acknowledge')
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(res.status).toBe(403);
+      expect(res.body.message).toMatch(/group leader/i);
+    });
+
+    it('allows group leader to acknowledge a GROUP submission (200)', async () => {
+      prisma.user.findUnique.mockResolvedValue(mockLeader);
+      prisma.submission.findUnique.mockResolvedValue({
+        id: 'sub-grp-1',
+        assignmentId: 'assign-1',
+        groupId: 'group-1',
+        status: 'SUBMITTED',
+        acknowledgedAt: null,
+        assignment: { id: 'assign-1', title: 'Architecture Report', submissionType: 'GROUP' },
+        group: { id: 'group-1', name: 'Alpha Innovators' },
+      });
+      prisma.groupMember.findUnique.mockResolvedValue({
+        groupId: 'group-1',
+        role: 'LEADER',
+      });
+      prisma.submission.update.mockResolvedValue({
+        id: 'sub-grp-1',
+        assignmentId: 'assign-1',
+        groupId: 'group-1',
+        status: 'ACKNOWLEDGED',
+        acknowledgedById: mockLeader.id,
+        acknowledgedAt: new Date(),
+      });
+      prisma.activityLog.create.mockResolvedValue({ id: 'log-ack' });
+
+      const token = signTestToken(mockLeader);
+      const res = await request(app)
+        .put('/api/submissions/sub-grp-1/acknowledge')
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.status).toBe('ACKNOWLEDGED');
+    });
+
+    it('prevents duplicate acknowledgment on an already acknowledged submission (409)', async () => {
+      prisma.user.findUnique.mockResolvedValue(mockLeader);
+      prisma.submission.findUnique.mockResolvedValue({
+        id: 'sub-grp-1',
+        assignmentId: 'assign-1',
+        groupId: 'group-1',
+        status: 'ACKNOWLEDGED',
+        acknowledgedAt: new Date(),
+        assignment: { id: 'assign-1', title: 'Architecture Report', submissionType: 'GROUP' },
+        group: { id: 'group-1', name: 'Alpha Innovators' },
+      });
+
+      const token = signTestToken(mockLeader);
+      const res = await request(app)
+        .put('/api/submissions/sub-grp-1/acknowledge')
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(res.status).toBe(409);
+      expect(res.body.message).toMatch(/already been acknowledged/i);
     });
   });
 });

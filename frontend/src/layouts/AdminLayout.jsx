@@ -9,12 +9,14 @@ import {
   GraduationCap,
   BarChart3,
   UserCircle,
+  BookOpen,
 } from 'lucide-react';
 import Sidebar from '../components/layout/Sidebar';
 import Navbar from '../components/layout/Navbar';
 
 const ADMIN_NAV_ITEMS = [
   { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/admin/courses', label: 'Courses', icon: BookOpen },
   { to: '/admin/assignments', label: 'Manage Assignments', icon: FileText, end: true },
   { to: '/admin/assignments/new', label: 'Create Assignment', icon: PlusCircle },
   { to: '/admin/monitoring', label: 'Assignment Monitoring', icon: ClipboardCheck },
@@ -26,6 +28,8 @@ const ADMIN_NAV_ITEMS = [
 
 const getAdminTitle = (pathname) => {
   if (pathname === '/admin') return 'Admin Dashboard';
+  if (pathname.startsWith('/admin/courses/')) return 'Course Details';
+  if (pathname.startsWith('/admin/courses')) return 'My Courses';
   if (pathname === '/admin/assignments/new') return 'Create Assignment';
   if (pathname.includes('/edit')) return 'Edit Assignment';
   if (pathname.startsWith('/admin/assignments')) return 'Manage Assignments';

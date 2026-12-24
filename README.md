@@ -262,8 +262,16 @@ All responses follow a consistent JSON envelope:
 | Assignments | `POST` | `/api/assignments` | `ADMIN` | Create & target assignment |
 | Assignments | `PUT` | `/api/assignments/:id` | `ADMIN` | Update assignment (keeps submissions) |
 | Assignments | `DELETE` | `/api/assignments/:id` | `ADMIN` | Delete assignment & cascade targets |
-| Submissions | `POST` | `/api/submissions/confirm` | `LEADER` | Two-step confirmed group submission |
-| Submissions | `GET` | `/api/submissions/my-group` | `STUDENT` | Group submission history |
+| Courses | `GET` | `/api/courses` | Authenticated | Enrolled courses (Student) or taught courses (Professor) |
+| Courses | `POST` | `/api/courses` | `ADMIN` | Create a new course |
+| Courses | `GET` | `/api/courses/:id` | Authenticated | Course details & professor info |
+| Courses | `GET` | `/api/courses/:id/assignments` | Authenticated | Course assignments & submission progress |
+| Courses | `POST` | `/api/courses/:id/enroll` | `ADMIN` | Enroll a student in a course |
+| Submissions | `POST` | `/api/submissions` | `STUDENT` | Submit individual or group assignment |
+| Submissions | `POST` | `/api/submissions/confirm` | `LEADER` | Two-step confirmed group submission (backward compatible) |
+| Submissions | `GET` | `/api/submissions/:id` | Authenticated | Get submission details (authorized) |
+| Submissions | `PUT` | `/api/submissions/:id/acknowledge` | `STUDENT` | Acknowledge submission (group leader only for group assignments) |
+| Submissions | `GET` | `/api/submissions/my-group` | `STUDENT` | Group & individual submission history |
 | Submissions | `GET` | `/api/submissions` | `ADMIN` | All submissions (paginated) |
 | Submissions | `GET` | `/api/submissions/assignment/:assignmentId` | `ADMIN` | Submissions for one assignment |
 | Admin | `GET` | `/api/admin/dashboard` | `ADMIN` | Summary stats & recent activity |

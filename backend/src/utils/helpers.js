@@ -20,6 +20,9 @@ const buildPaginationMeta = (total, page, limit) => ({
 
 const getAssignmentStatusForGroup = (assignment, submission) => {
   if (submission) {
+    if (submission.status === 'ACKNOWLEDGED' || submission.acknowledgedAt) {
+      return 'ACKNOWLEDGED';
+    }
     return 'SUBMITTED';
   }
   return new Date(assignment.dueDate).getTime() < Date.now() ? 'OVERDUE' : 'PENDING';

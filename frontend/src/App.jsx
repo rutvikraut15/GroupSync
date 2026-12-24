@@ -10,6 +10,8 @@ import AdminLayout from './layouts/AdminLayout';
 import Login from './pages/auth/Login';
 import Register from './pages/auth/Register';
 import ProfilePage from './pages/ProfilePage';
+import CoursesPage from './pages/CoursesPage';
+import CourseDetailsPage from './pages/CourseDetailsPage';
 
 import StudentDashboard from './pages/student/StudentDashboard';
 import MyGroup from './pages/student/MyGroup';
@@ -53,6 +55,8 @@ export default function App() {
               }
             >
               <Route index element={<StudentDashboard />} />
+              <Route path="courses" element={<CoursesPage />} />
+              <Route path="courses/:id" element={<CourseDetailsPage />} />
               <Route path="group" element={<MyGroup />} />
               <Route path="assignments" element={<BrowseAssignments />} />
               <Route path="assignments/:id" element={<AssignmentDetails />} />
@@ -70,6 +74,8 @@ export default function App() {
               }
             >
               <Route index element={<AdminDashboard />} />
+              <Route path="courses" element={<CoursesPage />} />
+              <Route path="courses/:id" element={<CourseDetailsPage />} />
               <Route path="assignments" element={<ManageAssignments />} />
               <Route path="assignments/new" element={<AssignmentFormPage />} />
               <Route path="assignments/:id/edit" element={<AssignmentFormPage />} />
